@@ -85,6 +85,27 @@
 #legend .geo-only[hidden] { display: none !important; }
 
 .delay-badge { font: 600 10.5px var(--mono); padding: 1px 6px; border-radius: 999px; background: var(--warn-weak); color: var(--warn-text); white-space: nowrap; }
+@media (max-width: 760px) {
+  /* The kit puts every reading of the HUD in one cell on phones, one over the other: here they sit side by side */
+  #hud { grid-template-columns: auto auto 1fr; }
+  #hud .hud-row:first-child { grid-column: 3; justify-content: flex-end; gap: 10px; }
+  #hud .hud-row:not(:first-child) { grid-column: auto; }
+  #hud .hud-plot { grid-column: 1 / -1; }
+}
+/* The legend (bottom left) and the timeline (bottom centre) share the bottom row when they fit side by side; when they
+   would overlap (on phones and laptops, and wherever the settings are open) placeBottomRow lifts the legend, and the turn
+   caption above it, over the timeline.  When the timeline would run under the view tools (a phone on its side, where the tools are a
+   row) it ends left of them.  Messages show above the timeline, not on it. */
+body.timeline-short :is(#timeline, #settings:not([hidden]) ~ #timeline) { left: 12px; right: var(--tl-end); width: auto; transform: none; }
+body.timeline-short #settings:not([hidden]) ~ #timeline { left: 324px; }
+body.legend-above :is(#legend, #settings ~ #legend) { bottom: var(--tl-lift); }
+body.legend-above :is(#turn_caption, #settings ~ #turn_caption) { bottom: var(--legend-lift); }
+#toast { bottom: var(--tl-lift, 16px); }
+@media (min-width: 761px) {
+  /* With the settings open (a side panel on the left, as tall as the screen allows) the timeline is centred in the room
+     right of them (from 324px, where the kit puts the legend, to the view tools), as the legend is moved right of them */
+  #settings:not([hidden]) ~ #timeline { left: calc(50vw + 110px); width: min(640px, calc(100vw - 430px)); }
+}
 body.embed #timeline { display: none !important; }
 body.embed.embed-panel #settings { display: flex !important; }
 </style>
@@ -507,7 +528,7 @@ let geoSnap = null, geoTicks = 0;
 let geoHist = [], geoKey = '', geoMarks = { meet: 0, cross: 0, rings: 0, claims: 0, falseClaims: 0, events: [] };
 let viewKind = 'graph'; // which picture `view` (the pan and zoom box) belongs to
 let selectedNode = null;
-let runHistory = [], historyIdx = -1;
+let runHistory = []; // the answers at the end of the run's timeline (for the cost / D sparkline)
 let ratioSeries = []; // cost / D samples
 let simState = 'loading';
 const nameOf = (v) => (graph && graph.names ? graph.names[v] : String(v));
@@ -615,12 +636,14 @@ function renderInspector() {
 }
 
 // ------------------------------------------------------------ graph mode apply & render
+// The graph hunt's timeline is the engine's: every move from 0 to the furthest reached (state.reached);
+// the scrubber and Step back ask the engine for that move (cmd goto, cmd back), and stepping on from there
+// replays the run.  Going back records nothing.
 function recordHistory(r) {
-  if (!r || !r.state) return;
+  if (!r || !r.state || r.state.moves !== r.state.reached) return;
   const entry = { state: r.state, last: r.last, svg: r.svg ?? (snap ? snap.svg : '') };
   if (runHistory.length && runHistory[runHistory.length - 1].state.moves === r.state.moves) runHistory[runHistory.length - 1] = entry;
   else { runHistory.push(entry); if (runHistory.length > 2000) runHistory.shift(); }
-  historyIdx = runHistory.length - 1;
   const d = Math.max(1, r.state.d);
   const ratio = r.state.moves / d;
   if (ratioSeries.length === 0 || runHistory.length > ratioSeries.length) ratioSeries.push(ratio);
@@ -632,7 +655,7 @@ function apply(r, { fit = false, resetHistory = false } = {}) {
   must(r);
   if (r.graph) { graph = r.graph; if (fit) view = null; }
   snap = r;
-  if (resetHistory) { runHistory = []; historyIdx = -1; ratioSeries = []; }
+  if (resetHistory) { runHistory = []; ratioSeries = []; }
   recordHistory(r);
   simState = r.state.found || r.state.stopped ? 'ended' : (timer ? 'running' : 'ready');
   renderGraphMode();
@@ -713,7 +736,7 @@ function renderGraphMode(viewSnap = null) {
   }
 
   drawSparkline();
-  renderTimeline(historyIdx, Math.max(0, runHistory.length - 1), 'Step');
+  renderTimeline(st.moves, st.reached, 'Step');
   renderInspector();
   measureLayout();
 }
@@ -985,9 +1008,10 @@ function build(o) {
 }
 function step(count = 1) {
   if (settings.values.mode === 'geometric') return runGeometric(geoTicks + count, { resetSeries: false });
-  if (historyIdx < runHistory.length - 1) historyIdx = runHistory.length - 1;
   return apply(call(request('step', { count })));
 }
+const back = (count = 1) => apply(call(request('back', { count })));
+const goto = (to) => apply(call(request('goto', { to })));
 function phaseStep() {
   if (settings.values.mode === 'geometric') return runGeometric(geoTicks + 5, { resetSeries: false });
   return apply(call('cmd phase'));
@@ -1056,13 +1080,12 @@ $('#playback').addEventListener('change', () => { syncUrl(); if (timer) { stopPl
 $('#step_back').addEventListener('click', () => {
   stopPlay();
   if (settings.values.mode === 'geometric') { if (geoTicks > 0) runGeometric(geoTicks - 1, { resetSeries: false }); return; }
-  if (historyIdx > 0) { historyIdx--; renderGraphMode(runHistory[historyIdx]); }
+  if (snap && snap.state.moves > 0) back(1);
 });
 $('#tl_range').addEventListener('input', (e) => {
   stopPlay();
   if (settings.values.mode === 'geometric') { runGeometric(+e.target.value, { resetSeries: false }); return; }
-  historyIdx = Math.max(0, Math.min(runHistory.length - 1, +e.target.value));
-  renderGraphMode(runHistory[historyIdx]);
+  goto(Math.max(0, Math.round(+e.target.value)));
 });
 
 function toggleSettings(on = $('#settings').hidden) {
@@ -1229,8 +1252,36 @@ theme.apply(urlTheme === 'light' || urlTheme === 'dark' ? urlTheme : theme.curre
 
 function measureLayout() {
   KIT.measurePanels(['toolbar', 'hud', 'tools', 'settings', 'inspector', 'legend', 'timeline']);
+  placeBottomRow();
 }
 window.addEventListener('resize', measureLayout);
+// See the CSS of body.legend-above and body.timeline-short: the kit places the legend, the timeline and the view tools;
+// this only ends the timeline left of the tools when it would run under them, lifts the legend (and the turn caption)
+// over the timeline when the two would overlap, and the toasts over the timeline.
+function placeBottomRow() {
+  const body = document.body, root = document.documentElement.style;
+  const shown = (el) => el && !el.hidden && getComputedStyle(el).display !== 'none';
+  const near = (a, b, gap) => a.left < b.right + gap && a.right + gap > b.left && a.top < b.bottom + gap && a.bottom + gap > b.top;
+  body.classList.remove('legend-above', 'timeline-short');
+  if (!shown($('#timeline'))) { root.removeProperty('--tl-lift'); return; }
+  if (shown($('#tools'))) {
+    const tools = $('#tools').getBoundingClientRect();
+    if (near($('#timeline').getBoundingClientRect(), tools, 0)) {
+      body.classList.add('timeline-short');
+      root.setProperty('--tl-end', `${Math.round(innerWidth - tools.left + 8)}px`);
+    }
+  }
+  const t = $('#timeline').getBoundingClientRect();
+  root.setProperty('--tl-lift', `${Math.round(innerHeight - t.top + 8)}px`);
+  if (shown($('#legend')) && near($('#legend').getBoundingClientRect(), t, 4)) {
+    body.classList.add('legend-above');
+    root.setProperty('--legend-lift', `${Math.round(innerHeight - $('#legend').getBoundingClientRect().top + 8)}px`);
+  }
+}
+{ // the legend's counts and the settings and tools coming and going change the room on the bottom row
+  const ro = new ResizeObserver(() => requestAnimationFrame(placeBottomRow));
+  for (const id of ['legend', 'settings', 'tools']) ro.observe($('#' + id));
+}
 
 function cycleSpeed(dir) {
   const sel = $('#playback');
@@ -1339,6 +1390,16 @@ const METHODS = {
     return lean(apply(call(request('run', { max }))));
   },
   reset: () => { const r = reset(); return settings.values.mode === 'geometric' ? r : lean(r); },
+  back: ({ count = 1 } = {}) => {
+    stopPlay();
+    if (settings.values.mode === 'geometric') return runGeometric(Math.max(0, geoTicks - count), { resetSeries: false });
+    return lean(back(count));
+  },
+  goto: ({ move } = {}) => {
+    stopPlay();
+    if (settings.values.mode === 'geometric') return runGeometric(Math.max(0, +move || 0), { resetSeries: false });
+    return lean(goto(move));
+  },
   place: ({ start, treasure } = {}) => lean(place({ start, treasure })),
   sequence: ({ sequence, seed } = {}) => { stopPlay(); return lean(apply(call(request('sequence', { sequence, seed })), { resetHistory: true })); },
   ports: ({ portseed = 0 } = {}) => { stopPlay(); settings.set('portseed', +portseed, false); return lean(apply(call(request('ports', { portseed })), { resetHistory: true })); },
@@ -1354,7 +1415,7 @@ const METHODS = {
   engine: ({ request: text } = {}) => {
     if (typeof text !== 'string' || !text.trim()) throw new Error("engine needs a request in the engine's line protocol, e.g. { request: 'cmd state' }");
     const r = call(text);
-    if (r.status === 'ok' && /^cmd\s+(build|step|phase|run|reset|place|sequence|ports)\s*$/m.test(text)) apply(call('cmd state'), { fit: /^cmd\s+build/m.test(text) });
+    if (r.status === 'ok' && /^cmd\s+(build|step|phase|run|back|goto|reset|place|sequence|ports)\s*$/m.test(text)) apply(call('cmd state'), { fit: /^cmd\s+build/m.test(text) });
     return r;
   },
 };
