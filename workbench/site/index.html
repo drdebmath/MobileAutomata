@@ -37,6 +37,10 @@
    "Play" is the run button's word alone and the toolbar keeps room for the drawing modes on a laptop */
 #toolbar > :is(#toggle_play, #toggle_rules, #toggle_analysis) .label { display: none; }
 
+@media (max-width: 1320px) {
+  #toolbar #toggle_settings .label { display: none; }
+}
+
 /* Settings panel groups inside #settings */
 .wb-sec { border-radius: var(--radius-sm); }
 .wb-sec > summary { list-style: none; cursor: pointer; display: flex; align-items: center; gap: 6px; padding: 8px; font-weight: 600; color: var(--text-2); border-radius: var(--radius-sm); text-transform: uppercase; font-size: 11px; letter-spacing: 0.06em; }
@@ -193,7 +197,7 @@ body.notools #toolbar { display: none !important; }
     </optgroup>
   </select>
   <span class="divider"></span>
-  <button id="toggle_settings" class="btn" type="button" aria-pressed="true" title="Settings & graph setup">
+  <button id="toggle_settings" aria-label="Settings and graph setup" class="btn" type="button" aria-pressed="true" title="Settings & graph setup">
     <span data-icon="sliders" data-size="16"></span><span class="label">Settings</span>
   </button>
   <button id="toggle_play" class="btn" type="button" aria-pressed="true" title="Play & ledger panel (1)">

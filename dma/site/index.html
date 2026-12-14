@@ -1358,6 +1358,7 @@ const METHODS = {
     $('#algorithm').value = settings.values.strategy;
     const r = apply(call(request('strategy', { strategy: settings.values.strategy, strategyParams: params || readStratParams(settings.values), svg: 0 })));
     notePreset(r.state.steps);
+    syncUrl();
     return lean(r);
   },
   setPhi: ({ set }) => lean(apply(call(request('phi', { set: [].concat(set), svg: 0 })))),
@@ -1365,7 +1366,23 @@ const METHODS = {
   pause: () => { stopPlay(); return frameState(); },
   engine: ({ request: text }) => {
     const r = call(String(text));
-    if (r.status === 'ok' && /^cmd\s+(build|step|run|back|goto|reset|phi|strategy|config)\s*$/m.test(text)) apply(call('cmd state'), { fit: /^cmd\s+build/m.test(text) });
+    const cmd = /^cmd[ \t]+(build|step|run|back|goto|reset|phi|strategy|config)\s*$/m.exec(text)?.[1];
+    if (r.status === 'ok' && cmd) {
+      stopPlay();
+      const state = apply(call('cmd state'), { fit: cmd === 'build', resetHistory: cmd === 'build' || cmd === 'reset' });
+      if (cmd === 'build' || cmd === 'strategy') {
+        const strategy = /^strategy[ \t]+(\S+)/m.exec(text)?.[1] ?? 'basicPebble';
+        settings.set('strategy', strategy, false);
+        for (const [, key, value] of String(text).matchAll(/^strategy\.(\w+)[ \t]+(\d+)/gm)) {
+          const id = `sp_${strategy}_${key}`;
+          if (id in settings.values) settings.set(id, +value, false);
+        }
+        $('#algorithm').value = strategy;
+        notePreset(state.state.steps);
+        syncUrl();
+      } else if (cmd === 'reset') notePreset();
+      else followPreset(state);
+    }
     return r;
   },
 };

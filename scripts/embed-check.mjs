@@ -121,11 +121,23 @@ const timeline = await js(`(async () => {
     const back = at(await sim.call("back", { count: 2 }));
     const jumped = at(await sim.call("goto", { [word]: 1 }));
     const bad = await sim.call("goto").then(() => "no error", (e) => String(e.message ?? e));
+    if (system === "dma") {
+      const selected = () => host.querySelector("iframe").contentDocument.getElementById("algorithm").value;
+      const before = selected();
+      const after = before === "basic" ? "basicPebble" : "basic";
+      await sim.call("strategy", { strategy: after });
+      await sim.call("engine", { request: "cmd goto\\nto 0" });
+      const old = selected();
+      await sim.call("engine", { request: "cmd goto\\nto 1" });
+      out.presets = { before, after, old, restored: selected() };
+    }
     sim.destroy(); host.remove();
     out[system] = { stepped, back, jumped, bad };
   }
   return out;
 })()`);
+check("raw DMA navigation restores the strategy across a preset change",
+  timeline.presets.old === timeline.presets.before && timeline.presets.restored === timeline.presets.after, JSON.stringify(timeline.presets));
 for (const [sys, word] of [["dma", "step"], ["treasure", "move"]]) {
   const { stepped: [n, reached], back, jumped, bad } = timeline[sys];
   check(`embed ${sys}: back and goto move along the engine's timeline, keeping how far the run reached`,

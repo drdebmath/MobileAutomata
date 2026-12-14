@@ -144,6 +144,7 @@ D("several agents on a path, round robin, the picture included", [
 D("several agents on a cycle with all-pebbled termination", [
   "cmd build\ngraph cycle\ngraph.n 6\nagents 4\nstarts 0,1,2,3\nstrategy basicPebble\nbudget 2\ntermination all-pebbled", "cmd run\nmax 500", "cmd state",
 ], ['"agents":[']);
+D("DMA timeline across a checkpoint", ["cmd build\ngraph cycle\ngraph.n 7\ntermination never", "cmd step\ncount 75", "cmd back\ncount 20", "cmd goto\nto 70"], ['"reached":75']);
 D("agents inferred from the starts", ["cmd build\ngraph path\ngraph.n 4\nstarts 0,3", "cmd step\ncount 3"], ['"agents":[{']);
 D("400 agents", ["cmd build\ngraph cycle\ngraph.n 10\nagents 400", "cmd step\ncount 25"], ['"status":"ok"']);
 D("1-interval dynamics on a cycle", [
@@ -173,6 +174,7 @@ D("refusals", [
 // ============================================================ treasure
 const trCases = [];
 const T = (name, blocks, must = []) => trCases.push([name, blocks, must]);
+T("treasure timeline with delayed reveal", ["cmd build\ngraph path\ngraph.n 6\ntreasure 5\ntreasure_delay 20", "cmd step\ncount 8", "cmd back\ncount 5", "cmd goto\nto 7"], ['"reached":8']);
 T("graph treasure that appears late and moves back and forth", [
   "cmd build\ngraph path\ngraph.n 4\ntreasure 0\ntreasure_delay 1\ntreasure_move 1:bounce", "cmd step", "cmd step", "cmd reset", "cmd run\nmax 200", "cmd state\nsvg 1",
 ], ['"active":false', '"treasure":1']);
