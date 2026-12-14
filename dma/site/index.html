@@ -50,8 +50,9 @@
 .dma-graph .agent-badge { fill: var(--m-multiplicity); pointer-events: none; }
 .dma-graph .agent-badge-text { fill: var(--switch-knob); font: 700 9.5px var(--mono); text-anchor: middle; dominant-baseline: central; pointer-events: none; }
 
-/* Floating wide Φ transition table side panel (right on desktop, bottom sheet on phone) */
-#phi_panel {
+/* Floating wide Φ transition table side panel (right on desktop, bottom sheet on phone), there with the settings
+   open too (#settings ~: the kit moves side panels next to the open settings, over the graph) */
+#phi_panel, #settings ~ #phi_panel {
   top: 68px; right: 12px; left: auto; bottom: auto;
   width: 420px; max-height: calc(100vh - 140px);
   display: flex; flex-direction: column; padding: 0; gap: 0; z-index: 12;
@@ -86,14 +87,35 @@
 
 /* Keep HUD and Φ panel clear of each other on desktop */
 @media (min-width: 1220px) {
-  #phi_panel { top: calc(var(--hud-bottom, 260px) + 12px); max-height: calc(var(--tools-top, 100vh) - var(--hud-bottom, 260px) - 24px); }
+  #phi_panel, #settings ~ #phi_panel { top: calc(var(--hud-bottom, 260px) + 12px); max-height: calc(var(--tools-top, 100vh) - var(--hud-bottom, 260px) - 24px); }
 }
 @media (max-width: 1219px) {
-  #phi_panel { top: calc(var(--hud-bottom, 220px) + 8px); right: 12px; width: min(380px, calc(100vw - 24px)); max-height: calc(var(--tools-top, 100vh) - var(--hud-bottom, 220px) - 20px); }
+  #phi_panel, #settings ~ #phi_panel { top: calc(var(--hud-bottom, 220px) + 8px); right: 12px; width: min(380px, calc(100vw - 24px)); max-height: calc(var(--tools-top, 100vh) - var(--hud-bottom, 220px) - 20px); }
 }
 @media (max-width: 760px) {
-  #phi_panel { top: auto; left: 0; right: 0; bottom: 0; width: auto; max-height: 70vh; border-radius: 16px 16px 0 0; z-index: 26; }
+  #phi_panel, #settings ~ #phi_panel { top: auto; left: 0; right: 0; bottom: 0; width: auto; max-height: 70vh; border-radius: 16px 16px 0 0; z-index: 26; }
   #toolbar > #toggle_phi .label { display: none; }
+}
+@media (max-width: 760px) {
+  /* The kit puts every reading of the HUD in one cell on phones, one over the other: here they sit side by side */
+  #hud { grid-template-columns: auto auto 1fr; }
+  #hud .hud-row:first-child { grid-column: 3; justify-content: flex-end; gap: 10px; }
+  #hud .hud-row:not(:first-child) { grid-column: auto; }
+  #hud .hud-plot { grid-column: 1 / -1; }
+}
+/* The legend (bottom left) and the timeline (bottom centre) share the bottom row when they fit side by side; when they
+   would overlap (on phones and laptops, and wherever the settings are open) placeBottomRow lifts the legend, and the turn
+   caption above it, over the timeline.  When the timeline would run under the view tools (a phone on its side, where the tools are a
+   row) it ends left of them.  Messages show above the timeline, not on it. */
+body.timeline-short :is(#timeline, #settings:not([hidden]) ~ #timeline) { left: 12px; right: var(--tl-end); width: auto; transform: none; }
+body.timeline-short #settings:not([hidden]) ~ #timeline { left: 324px; }
+body.legend-above :is(#legend, #settings ~ #legend) { bottom: var(--tl-lift); }
+body.legend-above :is(#turn_caption, #settings ~ #turn_caption) { bottom: var(--legend-lift); }
+#toast { bottom: var(--tl-lift, 16px); }
+@media (min-width: 761px) {
+  /* With the settings open (a side panel on the left, as tall as the screen allows) the timeline is centred in the room
+     right of them (from 324px, where the kit puts the legend, to the view tools), as the legend is moved right of them */
+  #settings:not([hidden]) ~ #timeline { left: calc(50vw + 110px); width: min(640px, calc(100vw - 430px)); }
 }
 body.embed #phi_panel, body.embed #timeline { display: none !important; }
 body.embed #toolbar > #toggle_phi { display: none; }
@@ -425,7 +447,8 @@ $('#algorithm').value = settings.values.strategy;
 $('#algorithm').addEventListener('change', (e) => {
   settings.set('strategy', e.target.value, false);
   try {
-    apply(call(request('strategy', { strategy: e.target.value, strategyParams: readStratParams(settings.values), svg: 0 })));
+    const r = apply(call(request('strategy', { strategy: e.target.value, strategyParams: readStratParams(settings.values), svg: 0 })));
+    notePreset(r.state.steps);
     syncUrl();
   } catch (err) { toast(err.message, true); }
 });
@@ -497,8 +520,10 @@ $('#examples_menu').addEventListener('click', (e) => {
 // ------------------------------------------------------------ run state, history, inspector, beats
 let snap = null, phi = null, graph = null, view = null;
 let selectedNode = null;
-let runHistory = []; // [{ state, last, svg }]
-let historyIdx = -1;
+let runHistory = []; // [{ state, last, svg }]: the answers at the end of the run's timeline (the CSV trace)
+// The preset of Φ chosen at each step where it was chosen ({ at, strategy, params }, from step 0): the engine keeps Φ
+// along the timeline but not its name, so going back past a change of the preset shows the preset of then by this.
+let presets = [];
 let beatTimer = 0, beatPhase = null;
 let simState = 'loading';
 let degCache = null;
@@ -647,25 +672,29 @@ function renderWarnings() {
 
 function recordHistory(r) {
   if (!r || !r.state) return;
-  const entry = { state: r.state, last: r.last, svg: r.svg ?? (snap ? snap.svg : '') };
-  if (runHistory.length && runHistory[runHistory.length - 1].state.steps === r.state.steps) {
+  const st = r.state;
+  // a change of the rules made at an earlier step forgets the steps after it; going back records nothing
+  while (runHistory.length && runHistory[runHistory.length - 1].state.steps > st.reached) runHistory.pop();
+  if (st.steps !== st.reached) return;
+  const entry = { state: st, last: r.last, svg: r.svg ?? (snap ? snap.svg : '') };
+  if (runHistory.length && runHistory[runHistory.length - 1].state.steps === st.steps) {
     runHistory[runHistory.length - 1] = entry;
   } else {
     runHistory.push(entry);
     if (runHistory.length > 2000) runHistory.shift();
   }
-  historyIdx = runHistory.length - 1;
 }
 
+// The timeline is the engine's: every step from 0 to the furthest reached (state.reached); the
+// scrubber and Step back ask the engine for that step (cmd goto, cmd back), and stepping on from there
+// replays the run, with the changes of Φ and of the termination where they were made.
 function renderTimeline() {
-  const max = Math.max(0, runHistory.length - 1);
+  const st = snap ? snap.state : { steps: 0, reached: 0 };
   const tl = $('#tl_range');
-  tl.max = String(max);
-  tl.value = String(Math.max(0, historyIdx));
-  $('#step_back').disabled = historyIdx <= 0;
-  const curSteps = runHistory[historyIdx]?.state.steps ?? 0;
-  const maxSteps = runHistory[max]?.state.steps ?? 0;
-  $('#tl_label').textContent = `Step ${curSteps} / ${maxSteps}`;
+  tl.max = String(st.reached);
+  tl.value = String(st.steps);
+  $('#step_back').disabled = st.steps <= 0;
+  $('#tl_label').textContent = `Step ${st.steps} / ${st.reached}`;
 }
 
 function apply(r, { fit = false, resetHistory = false } = {}) {
@@ -673,8 +702,11 @@ function apply(r, { fit = false, resetHistory = false } = {}) {
   if (r.graph) { graph = r.graph; degCache = null; if (fit) view = null; renderWarnings(); }
   if (r.phi) { phi = r.phi; renderPhi(); }
   snap = r;
-  if (resetHistory) { runHistory = []; historyIdx = -1; }
+  if (resetHistory) runHistory = [];
   recordHistory(r);
+  presets = presets.filter((p) => p.at <= r.state.reached); // a change of the rules forgets the steps after it
+  // going back may bring back the termination of then: the settings show it (without applying it again)
+  if (r.state.termination !== settings.values.termination) { settings.set('termination', r.state.termination, false); syncUrl(); }
   simState = r.state.terminated ? 'ended' : (timer ? 'running' : 'ready');
   renderState();
   frameUpdate(r.state.terminated ? 'end' : 'update');
@@ -885,16 +917,33 @@ function build(o) {
   clearBeat();
   const r = apply(call(request('build', o)), { fit: true, resetHistory: true });
   syncSettingsFromBuild(o, r);
+  notePreset();
   syncUrl();
   return r;
 }
 
-const step = (count = 1) => {
-  if (historyIdx < runHistory.length - 1) {
-    historyIdx = runHistory.length - 1;
+// Moving along the timeline: the menu and the settings show the preset of Φ of the step the run stands at.
+function followPreset(r) {
+  const p = presets.filter((m) => m.at <= r.state.steps).pop();
+  if (!p) return r;
+  let changed = p.strategy !== settings.values.strategy;
+  if (changed) settings.set('strategy', p.strategy, false);
+  for (const [k, v] of Object.entries(p.params)) {
+    const key = `sp_${p.strategy}_${k}`;
+    if (key in settings.values && settings.values[key] !== v) { settings.set(key, v, false); changed = true; }
   }
-  return apply(call(request('step', { count, termination: settings.values.termination })));
-};
+  if (changed) { $('#algorithm').value = p.strategy; syncUrl(); }
+  return r;
+}
+// The preset now in the settings, chosen at step `at` (0: the run's own)
+function notePreset(at = 0) {
+  presets = presets.filter((p) => p.at < at);
+  presets.push({ at, strategy: settings.values.strategy, params: readStratParams(settings.values) });
+}
+const step = (count = 1) => followPreset(apply(call(request('step', { count, termination: settings.values.termination }))));
+const run = (max = 100000) => followPreset(apply(call(request('run', { max, termination: settings.values.termination }))));
+const back = (count = 1) => followPreset(apply(call(request('back', { count }))));
+const goto = (to) => followPreset(apply(call(request('goto', { to }))));
 
 function reset() {
   stopPlay();
@@ -904,6 +953,7 @@ function reset() {
   }
   const budget = settings.values.infinite ? 'inf' : String(Math.max(0, Math.round(+settings.values.budget || 0)));
   const r = apply(call(request('reset', { budget, termination: settings.values.termination })), { resetHistory: true });
+  notePreset();
   syncUrl();
   return r;
 }
@@ -952,7 +1002,7 @@ function startPlay() {
   if (snap.state.terminated) return;
   const val = $('#playback').value;
   if (val === 'Infinity') {
-    apply(call(request('run', { max: 100000, termination: settings.values.termination })));
+    run(100000);
     return;
   }
   setPlayButton(true);
@@ -1003,13 +1053,11 @@ $('#playback').addEventListener('change', () => { syncUrl(); if (timer) { stopPl
 // Timeline scrubbing
 $('#step_back').addEventListener('click', () => {
   stopPlay();
-  if (historyIdx > 0) { historyIdx--; renderState(runHistory[historyIdx]); }
+  if (snap && snap.state.steps > 0) back(1);
 });
 $('#tl_range').addEventListener('input', (e) => {
   stopPlay();
-  const idx = Math.max(0, Math.min(runHistory.length - 1, +e.target.value));
-  historyIdx = idx;
-  renderState(runHistory[idx]);
+  goto(Math.max(0, Math.round(+e.target.value)));
 });
 
 // Panel toggles
@@ -1202,8 +1250,36 @@ theme.apply(urlTheme === 'light' || urlTheme === 'dark' ? urlTheme : theme.curre
 
 function measureLayout() {
   KIT.measurePanels(['toolbar', 'hud', 'tools', 'settings', 'inspector', 'phi_panel', 'legend', 'timeline']);
+  placeBottomRow();
 }
 window.addEventListener('resize', measureLayout);
+// See the CSS of body.legend-above and body.timeline-short: the kit places the legend, the timeline and the view tools;
+// this only ends the timeline left of the tools when it would run under them, lifts the legend (and the turn caption)
+// over the timeline when the two would overlap, and the toasts over the timeline.
+function placeBottomRow() {
+  const body = document.body, root = document.documentElement.style;
+  const shown = (el) => el && !el.hidden && getComputedStyle(el).display !== 'none';
+  const near = (a, b, gap) => a.left < b.right + gap && a.right + gap > b.left && a.top < b.bottom + gap && a.bottom + gap > b.top;
+  body.classList.remove('legend-above', 'timeline-short');
+  if (!shown($('#timeline'))) { root.removeProperty('--tl-lift'); return; }
+  if (shown($('#tools'))) {
+    const tools = $('#tools').getBoundingClientRect();
+    if (near($('#timeline').getBoundingClientRect(), tools, 0)) {
+      body.classList.add('timeline-short');
+      root.setProperty('--tl-end', `${Math.round(innerWidth - tools.left + 8)}px`);
+    }
+  }
+  const t = $('#timeline').getBoundingClientRect();
+  root.setProperty('--tl-lift', `${Math.round(innerHeight - t.top + 8)}px`);
+  if (shown($('#legend')) && near($('#legend').getBoundingClientRect(), t, 4)) {
+    body.classList.add('legend-above');
+    root.setProperty('--legend-lift', `${Math.round(innerHeight - $('#legend').getBoundingClientRect().top + 8)}px`);
+  }
+}
+{ // the legend's counts and the settings and tools coming and going change the room on the bottom row
+  const ro = new ResizeObserver(() => requestAnimationFrame(placeBottomRow));
+  for (const id of ['legend', 'settings', 'tools']) ro.observe($('#' + id));
+}
 
 function cycleSpeed(dir) {
   const sel = $('#playback');
@@ -1256,7 +1332,9 @@ const METHODS = {
   state: () => frameState(),
   build: (p) => lean(build(p)),
   step: ({ count = 1 } = {}) => { stopPlay(); return lean(step(count)); },
-  run: ({ max = 100000 } = {}) => { stopPlay(); return lean(apply(call(request('run', { max, termination: settings.values.termination })))); },
+  run: ({ max = 100000 } = {}) => { stopPlay(); return lean(run(max)); },
+  back: ({ count = 1 } = {}) => { stopPlay(); return lean(back(count)); },
+  goto: ({ step: to } = {}) => { stopPlay(); return lean(goto(to)); },
   reset: ({ budget, termination } = {}) => {
     if (budget !== undefined) {
       const inf = budget === 'inf' || budget === Infinity || budget === null;
@@ -1278,14 +1356,16 @@ const METHODS = {
     if (strategy) settings.set('strategy', strategy, false);
     if (params) for (const [k, v] of Object.entries(params)) { const sk = `sp_${settings.values.strategy}_${k}`; if (sk in settings.values) settings.set(sk, +v, false); }
     $('#algorithm').value = settings.values.strategy;
-    return lean(apply(call(request('strategy', { strategy: settings.values.strategy, strategyParams: params || readStratParams(settings.values), svg: 0 }))));
+    const r = apply(call(request('strategy', { strategy: settings.values.strategy, strategyParams: params || readStratParams(settings.values), svg: 0 })));
+    notePreset(r.state.steps);
+    return lean(r);
   },
   setPhi: ({ set }) => lean(apply(call(request('phi', { set: [].concat(set), svg: 0 })))),
   play: ({ speed } = {}) => { if (speed !== undefined) applySpeedParam(speed); startPlay(); return frameState(); },
   pause: () => { stopPlay(); return frameState(); },
   engine: ({ request: text }) => {
     const r = call(String(text));
-    if (r.status === 'ok' && /^cmd\s+(build|step|run|reset|phi|strategy|config)\s*$/m.test(text)) apply(call('cmd state'), { fit: /^cmd\s+build/m.test(text) });
+    if (r.status === 'ok' && /^cmd\s+(build|step|run|back|goto|reset|phi|strategy|config)\s*$/m.test(text)) apply(call('cmd state'), { fit: /^cmd\s+build/m.test(text) });
     return r;
   },
 };
